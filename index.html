@@ -1049,6 +1049,18 @@ function getCurHourRate(){
   return S.hourRate;
 }
 
+function handleAuthError(e){
+  var msg = (e && e.message) ? e.message : String(e || '');
+  if(msg.indexOf('تعليق') !== -1 || msg.indexOf('إغلاق') !== -1){
+    if(S && S.username) logout();
+    var errEl=document.getElementById('l-err');
+    errEl.textContent=msg;
+    errEl.style.display='block';
+    return true;
+  }
+  return false;
+}
+
 // ==================== AUTO REFRESH ====================
 function startAutoRefresh(){
   stopAutoRefresh();
@@ -1070,15 +1082,18 @@ function stopAutoRefresh(){
 }
 
 function loadAttendanceSilent(){
+  if(!S || !S.username) return;
   google.script.run
     .withSuccessHandler(function(data){
       if(!data) return;
       attData=data; renderAtt();
     })
-    .getAttendance(curAttUser, attYear, attMonth);
+    .withFailureHandler(handleAuthError)
+    .getAttendance(curAttUser, attYear, attMonth, S.username, S.pass);
 }
 
 function loadSalarySilent(){
+  if(!S || !S.username) return;
   if(document.activeElement && document.activeElement.id==='bonus-input') return;
   var salLoading=document.getElementById('sal-loading');
   if(salLoading.style.display!=='none') return;
@@ -1087,7 +1102,8 @@ function loadSalarySilent(){
       if(!res || !res.salary) return;
       renderSalaryContent(res.salary);
     })
-    .calcSalaryWithLeave(curSalUser, salYear, salMonth);
+    .withFailureHandler(handleAuthError)
+    .calcSalaryWithLeave(curSalUser, salYear, salMonth, S.username, S.pass);
 }
 
 // ==================== AUTO SAVE ====================
@@ -1126,17 +1142,12 @@ function patchDay(patch){
     })
     .withFailureHandler(function(e){
       isSaving=false;
-      var msg = (e && e.message) ? e.message : String(e);
-      if(msg.indexOf('تعليق') !== -1 || msg.indexOf('إغلاق') !== -1){
-        logout();
-        var errEl=document.getElementById('l-err');
-        errEl.textContent=msg;
-        errEl.style.display='block';
-      } else {
+      if(!handleAuthError(e)){
+        var msg = (e && e.message) ? e.message : String(e);
         toast('❌ '+msg);
       }
     })
-    .saveAttendanceDay(curAttUser, attYear, attMonth, cleanRec(nd));
+    .saveAttendanceDay(curAttUser, attYear, attMonth, cleanRec(nd), S.username, S.pass);
 }
 
 function pickStatus(s){
@@ -1205,7 +1216,7 @@ function calcIndDed(){
 
 // ==================== ANNUAL LEAVE ====================
 function loadAnnualLeavePanel(){
-  if(!curAttUser) return;
+  if(!curAttUser || !S || !S.username) return;
   var year = attYear || new Date().getFullYear();
   google.script.run
     .withSuccessHandler(function(al){
@@ -1214,7 +1225,8 @@ function loadAnnualLeavePanel(){
       p.innerHTML=buildAnnualLeaveCard(al, year);
       p.style.display='block';
     })
-    .getAnnualLeaveSummary(curAttUser, year);
+    .withFailureHandler(handleAuthError)
+    .getAnnualLeaveSummary(curAttUser, year, S.username, S.pass);
 }
 
 function buildAnnualLeaveCard(al, year){
@@ -1348,7 +1360,7 @@ function startApp(){
 
   if(S.isAdmin){
     document.querySelectorAll('.admin-only').forEach(el=>{
-      el.style.display = el.classList.contains('bn-item') ? 'flex' : 'block';
+      el.style.display = (el.classList.contains('bn-item') || el.classList.contains('nav-item')) ? 'flex' : 'block';
     });
     document.getElementById('att-emp-card').style.display='block';
     document.getElementById('sal-emp-card').style.display='block';
@@ -1414,6 +1426,7 @@ function changeSalMonth(dir){
 
 // ==================== EMP SELECTORS ====================
 function loadEmpSelectors(){
+  if(!S || !S.username) return;
   google.script.run.withSuccessHandler(list=>{
     empList=list;
     const aS=document.getElementById('att-emp-sel');
@@ -1425,7 +1438,7 @@ function loadEmpSelectors(){
       sS.innerHTML+=`<button class="emp-btn ${emp.username===curSalUser?'active':''}" onclick="switchSal('${emp.username}',this)">${emp.displayName}</button>`;
       dS.innerHTML+=`<button class="emp-btn ${emp.username===dvUser?'active':''}" onclick="switchDv('${emp.username}',this)">${emp.displayName}</button>`;
     });
-  }).getEmployeeList();
+  }).getEmployeeList(S.username, S.pass);
 }
 
 function switchAtt(u,n,el){
@@ -1498,6 +1511,7 @@ function closeDay(){
 
 // ==================== ATTENDANCE ====================
 function loadAttendance(){
+  if(!S || !S.username) return;
   document.getElementById('att-loading').style.display='block';
   document.getElementById('att-content').style.display='none';
   google.script.run
@@ -1509,9 +1523,10 @@ function loadAttendance(){
       scrollToToday();
     })
     .withFailureHandler(e=>{
+      if(handleAuthError(e)) return;
       setTimeout(loadAttendance, 3000);
     })
-    .getAttendance(curAttUser, attYear, attMonth);
+    .getAttendance(curAttUser, attYear, attMonth, S.username, S.pass);
 }
 
 function isToday(d){
@@ -1588,8 +1603,10 @@ function quickClear(i){
         if(d.status==='Annual') loadAnnualLeavePanel();
       } else toast('❌ خطأ: '+res);
     })
-    .withFailureHandler(function(e){ toast('❌ '+e.message); })
-    .saveAttendanceDay(curAttUser, attYear, attMonth, dayData);
+    .withFailureHandler(function(e){
+      if(!handleAuthError(e)) toast('❌ '+((e&&e.message)?e.message:e));
+    })
+    .saveAttendanceDay(curAttUser, attYear, attMonth, dayData, S.username, S.pass);
 }
 
 function hasDayData(d){
@@ -1667,6 +1684,7 @@ function dvShiftDay(n){
 }
 
 function dvLoad(){
+  if(!S || !S.username) return;
   var v=document.getElementById('dv-date').value;
   if(!v) return;
   var p=v.split('-');
@@ -1689,7 +1707,11 @@ function dvLoad(){
       renderDv();
       if(rec) dvPhotosLoad(reqId);
     })
-    .getAttendance(dvUser, py, pm);
+    .withFailureHandler(function(e){
+      document.getElementById('dv-loading').style.display='none';
+      if(!handleAuthError(e)) toast('❌ '+((e&&e.message)?e.message:e));
+    })
+    .getAttendance(dvUser, py, pm, S.username, S.pass);
 }
 
 function dvRow(label, valHtml){
@@ -1750,12 +1772,12 @@ function renderDv(){
 // ---------- DAY PHOTOS ----------
 function dvPhotosLoad(reqId){
   var d=dvRec;
-  if(!d) return;
-  rpcOnce('getDayPhotos', [dvUser, d.key], function(list){
+  if(!d || !S || !S.username) return;
+  rpcOnce('getDayPhotos', [dvUser, d.key, S.username, S.pass], function(list){
     if(reqId!==dvReq) return;
     dvPhotos=list;
     renderDvPhotos();
-  }, function(){ });
+  }, function(e){ handleAuthError(e); });
 }
 
 function renderDvPhotos(){
@@ -1785,10 +1807,10 @@ function renderDvPhotos(){
 
 function ensurePhotoData(id, key, cb){
   if(photoCache[id]){ cb('data:image/jpeg;base64,'+photoCache[id]); return; }
-  rpcOnce('getPhotoData', [dvUser, key, id], function(b64){
+  rpcOnce('getPhotoData', [dvUser, key, id, S.username, S.pass], function(b64){
     photoCache[id]=b64;
     cb('data:image/jpeg;base64,'+b64);
-  }, function(){ cb(null); });
+  }, function(e){ handleAuthError(e); cb(null); });
 }
 
 function viewPhoto(id, key){
@@ -1808,13 +1830,13 @@ function deletePhoto(id){
   if(!dvRec) return;
   if(!confirm('تمسح الصورة دي؟')) return;
   var key=dvRec.key, rid=dvReq;
-  rpcOnce('deletePhoto', [dvUser, key, id], function(list){
+  rpcOnce('deletePhoto', [dvUser, key, id, S.username, S.pass], function(list){
     delete photoCache[id];
     if(rid!==dvReq) return;
     dvPhotos=list;
     renderDvPhotos();
     toast('🗑️ اتمسحت الصورة');
-  }, function(e){ toast('❌ '+e); });
+  }, function(e){ if(!handleAuthError(e)) toast('❌ '+e); });
 }
 
 // ==================== PHOTO UPLOAD ====================
@@ -1864,21 +1886,22 @@ function uploadPhoto(file){
     var CH=3500, total=Math.ceil(b64.length/CH);
     var done=0, inFlight=0, nextI=0, failed=false, finishing=false;
 
-    function fail(){
+    function fail(err){
       failed=true;
-      msg.textContent='❌ الرفع فشل، حاول تاني';
+      if(!handleAuthError(err)) msg.textContent='❌ الرفع فشل، حاول تاني';
     }
     function sendChunk(i, tries){
       inFlight++;
-      rpcOnce('uploadPhotoChunk', [user, key, uid, i, b64.substr(i*CH, CH)],
+      rpcOnce('uploadPhotoChunk', [user, key, uid, i, b64.substr(i*CH, CH), S.username, S.pass],
         function(){
           inFlight--; done++;
           msg.textContent='⏳ جاري الرفع... '+toAR(Math.round(done/total*100))+'%';
           pump();
         },
-        function(){
+        function(err){
           inFlight--;
-          if(tries<2) sendChunk(i, tries+1); else fail();
+          if(handleAuthError(err)){ failed=true; return; }
+          if(tries<2) sendChunk(i, tries+1); else fail(err);
         });
     }
     function pump(){
@@ -1887,7 +1910,7 @@ function uploadPhoto(file){
         if(!finishing){
           finishing=true;
           msg.textContent='⏳ جاري حفظ الصورة...';
-          rpcOnce('finishPhotoUpload', [user, key, uid, total], function(list){
+          rpcOnce('finishPhotoUpload', [user, key, uid, total, S.username, S.pass], function(list){
             if(rid===dvReq){ dvPhotos=list; renderDvPhotos(); }
             msg.textContent='✅ اتحفظت الصورة';
             setTimeout(function(){ msg.textContent=''; }, 2500);
@@ -1944,6 +1967,7 @@ function onAvatarFile(input){
 
 // ==================== SALARY ====================
 function loadSalary(){
+  if(!S || !S.username) return;
   document.getElementById('sal-loading').style.display='block';
   document.getElementById('sal-content').innerHTML='';
   google.script.run
@@ -1956,9 +1980,10 @@ function loadSalary(){
       renderSalaryContent(res.salary);
     })
     .withFailureHandler(e=>{
+      if(handleAuthError(e)) return;
       setTimeout(loadSalary, 3000);
     })
-    .calcSalaryWithLeave(curSalUser, salYear, salMonth);
+    .calcSalaryWithLeave(curSalUser, salYear, salMonth, S.username, S.pass);
 }
 
 function renderSalaryContent(d){
@@ -2020,7 +2045,7 @@ function saveBonus(){
   rpcOnce('setBonus',[S.username,S.pass,curSalUser,salYear,salMonth,v],function(){
     toast(v>0?'✅ اتضاف البونص على المرتب':'🗑️ اتمسح البونص');
     loadSalary();
-  },function(e){ toast('❌ '+e); });
+  },function(e){ if(!handleAuthError(e)) toast('❌ '+e); });
 }
 
 function buildOTSummary(d){
@@ -2186,7 +2211,11 @@ function startBadgeTimer(){
 function renderUsers(list){
   usersCache=list;
   var order={suspended:0, pending:1, approved:2, closed:3};
-  list.sort(function(a,b){ return ((order[a.status]||2)-(order[b.status]||2))||(b.createdAt-a.createdAt); });
+  list.sort(function(a,b){
+    var oa=order[a.status]!==undefined?order[a.status]:2;
+    var ob=order[b.status]!==undefined?order[b.status]:2;
+    return (oa-ob)||(b.createdAt-a.createdAt);
+  });
 
   var sc=list.filter(function(u){return u.status==='suspended';}).length;
   var pc=list.filter(function(u){return u.status==='pending';}).length;
@@ -2316,12 +2345,15 @@ function savePw(){
   btn.disabled=true;
   rpcOnce('changePassword',[S.username,o,n],function(res){
     btn.disabled=false;
-    if(!res.success){ msg.textContent=res.msg; return; }
+    if(!res.success){
+      if(handleAuthError(res.msg)){ closePw(); return; }
+      msg.textContent=res.msg; return;
+    }
     S.pass=n;
     try{ localStorage.setItem('hr_cred_'+S.username,n); }catch(e){}
     closePw();
     toast(res.msg);
-  },function(e){ btn.disabled=false; msg.textContent='خطأ: '+e; });
+  },function(e){ btn.disabled=false; if(!handleAuthError(e)) msg.textContent='خطأ: '+e; });
 }
 
 // ==================== TOAST ====================
@@ -2629,7 +2661,7 @@ function toast(msg){
     rpcOnce('setBonus', [S.username, S.pass, target, salYear, salMonth, v], function(){
       toast(v>0 ? '✅ اتضاف البونص على المرتب' : '🗑️ اتمسح البونص');
       loadSalary();
-    }, function(e){ toast('❌ '+e); });
+    }, function(e){ if(!handleAuthError(e)) toast('❌ '+e); });
   };
 })();
 </script>
